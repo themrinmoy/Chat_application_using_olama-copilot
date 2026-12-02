@@ -1,3 +1,4 @@
+import json
 import os
 import uuid
 
@@ -46,6 +47,14 @@ def get_models() -> list[str]:
     return payload["models"]
 
 
+def render_message(message: dict[str, str]) -> None:
+    with st.chat_message(message["role"]):
+        if reasoning := message.get("reasoning"):
+            with st.status("Model reasoning", state="complete", expanded=False):
+                st.markdown(reasoning)
+        st.markdown(message["content"])
+
+
 with st.sidebar:
     st.markdown("## ✳ localmind")
     st.caption("Private chat, powered by your Ollama server")
@@ -80,6 +89,7 @@ with st.sidebar:
 
     st.divider()
     st.caption(f"Connected through FastAPI · {st.session_state.model}")
+    st.caption("Live reasoning is shown when the selected model provides it.")
 
 st.markdown(
     """
@@ -105,8 +115,7 @@ if not st.session_state.messages:
             st.rerun()
 
 for message in st.session_state.messages:
-    with st.chat_message(message["role"]):
-        st.markdown(message["content"])
+    render_message(message)
 
 prompt = st.chat_input("Ask anything…")
 if prompt is None:
@@ -114,26 +123,62 @@ if prompt is None:
 
 if prompt:
     st.session_state.messages.append({"role": "user", "content": prompt})
-    with st.chat_message("user"):
-        st.markdown(prompt)
+    render_message({"role": "user", "content": prompt})
 
     with st.chat_message("assistant"):
-        with st.spinner("Thinking…"):
-            try:
-                response = httpx.post(
-                    f"{API_BASE_URL}/chat",
-                    json={
-                        "thread_id": st.session_state.thread_id,
-                        "message": prompt,
-                        "model": st.session_state.model,
-                    },
-                    timeout=None,
-                )
+        status = st.status("Waiting for model reasoning…", expanded=True)
+        with status:
+            reasoning_view = st.empty()
+        answer_view = st.empty()
+        reasoning = ""
+        answer = ""
+
+        try:
+            with httpx.stream(
+                "POST",
+                f"{API_BASE_URL}/chat/stream",
+                json={
+                    "thread_id": st.session_state.thread_id,
+                    "message": prompt,
+                    "model": st.session_state.model,
+                },
+                timeout=None,
+            ) as response:
                 response.raise_for_status()
-                answer = response.json()["response"]
-            except (httpx.HTTPError, KeyError, ValueError) as error:
-                answer = f"Couldn't get a response from the chat API: {error}"
-                st.error(answer)
+                for line in response.iter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    event = json.loads(line[5:].strip())
+                    event_type = event.get("type")
+                    content = event.get("content", "")
+
+                    if event_type == "reasoning":
+                        if not reasoning:
+                            status.update(label="Model is thinking…", state="running", expanded=True)
+                        reasoning += content
+                        reasoning_view.markdown(reasoning + " ▌")
+                    elif event_type == "answer":
+                        if not answer:
+                            status.update(label="Generating answer…", state="running", expanded=True)
+                        answer += content
+                        answer_view.markdown(answer + " ▌")
+                    elif event_type == "error":
+                        raise RuntimeError(event.get("message", "The model stream failed."))
+                    elif event_type == "done":
+                        break
+
+            if reasoning:
+                reasoning_view.markdown(reasoning)
+                status.update(label="Model reasoning", state="complete", expanded=False)
             else:
-                st.markdown(answer)
-                st.session_state.messages.append({"role": "assistant", "content": answer})
+                reasoning_view.info("The selected model did not send a separate reasoning trace.")
+                status.update(label="No reasoning trace received", state="complete", expanded=False)
+            if not answer:
+                raise RuntimeError("The model finished without returning answer text.")
+            answer_view.markdown(answer)
+            st.session_state.messages.append(
+                {"role": "assistant", "content": answer, "reasoning": reasoning}
+            )
+        except (httpx.HTTPError, json.JSONDecodeError, RuntimeError) as error:
+            status.update(label="Model response failed", state="error", expanded=True)
+            st.error(f"Couldn't get a response from the chat API: {error}")

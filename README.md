@@ -35,7 +35,7 @@ For example:
 OLLAMA_BASE_URL=http://140.238.231.213:3010 OLLAMA_MODEL=qwen3:8b ./run.sh
 ```
 
-The Streamlit app lists models available on the configured Ollama server. Each new chat gets its own LangGraph thread; chat history is retained in Streamlit's current browser session and in the backend's in-memory checkpointer while the backend process is running. Assistant replies include a concise, high-level reasoning summary; they do not expose private token-by-token chain-of-thought.
+The Streamlit app lists models available on the configured Ollama server. Each new chat gets its own LangGraph thread; chat history is retained in Streamlit's current browser session and in the backend's in-memory checkpointer while the backend process is running. Models that support Ollama's reasoning mode (including the configured `qwen3:8b`) stream their reasoning tokens live in the expanded "Model is thinking…" status panel before the answer. When the response finishes, the panel collapses so only the answer remains visible; expand it to review the trace. The panel shows the trace provided by the model; unsupported models or server configurations may not provide one.
 
 ## Network note
 
