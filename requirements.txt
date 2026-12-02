@@ -1,0 +1,6 @@
+fastapi
+httpx
+langchain-ollama
+langgraph
+streamlit
+uvicorn[standard]
